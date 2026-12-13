@@ -110,9 +110,9 @@ class ExportTokenTest {
     @Test
     fun everyExportGetsItsOwnToken() {
         val directory = temporaryFolder.newFolder()
-        val tokenFile = File(directory, "token.txt")
-        tokenFile.writeText("first")
-        assertTrue(tokenFile.exists())
+        // A file with that name must not be overwritten: the second export has to
+        // pick a different name instead of clobbering the first one.
+        File(directory, "token.txt").writeText("first")
 
         val module = ApkModule.loadApkFile(fakeApk(File(directory, "template.apk")))
         try {
@@ -126,8 +126,13 @@ class ExportTokenTest {
                 tokenFileOne!!.absolutePath != tokenFileTwo!!.absolutePath
             )
             assertTrue(
-                "the second token replaces the first one in the archive",
+                "each export carries its own token",
                 tokenFileOne.readText() != tokenFileTwo.readText()
+            )
+            assertTrue(
+                "the tokens live in their own directory",
+                tokenFileOne.parentFile?.name == "export_tokens" &&
+                    tokenFileTwo.parentFile?.name == "export_tokens"
             )
         } finally {
             module.close()
