@@ -564,6 +564,7 @@ the checks catch them:
 | Splash stays forever, no error | The startup stage hangs (a huge `project.zip`, a native library that takes long) | The splash screen now shows the running stage, and a 45 s watchdog dialog appears |
 | App closes on a device where the normal NewCatroid works | The exported APK has no native library for that CPU (32 bit device, `x86`) | Choose both ABIs, or the ABI of the device, in the build dialog |
 | First start shows the **template's** project instead of yours | The exported app reused the project directory of the previous install | Every export writes a token (`assets/standalone_export_token.txt`) that forces a fresh unpack |
+| *Build APK* stops with "Could not patch the template APK: …" | The patched archive was written while one of its entries no longer existed on disk | The reason is shown and logged under the `BUILD` tag; the export token file now outlives the archive write |
 
 A few consequences to keep in mind:
 
