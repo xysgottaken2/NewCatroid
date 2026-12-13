@@ -83,6 +83,7 @@ jobs:
             --tests "org.catrobat.catroid.test.common.NewCatroidDownloadTest" \
             --tests "org.catrobat.catroid.test.common.DownloadFileActionLifecycleTest" \
             --tests "org.catrobat.catroid.test.xmlformat.*" \
+            --tests "org.catrobat.catroid.test.apkbuild.*" \
             --build-cache --parallel --stacktrace 2>&1 | tee "${RUNNER_TEMP}/test-output.log"
 
       - name: Run browser diagnostics and touch-control JS tests

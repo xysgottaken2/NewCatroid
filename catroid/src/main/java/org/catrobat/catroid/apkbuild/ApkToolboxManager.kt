@@ -64,7 +64,12 @@ object ApkToolboxManager {
         val allowedPermissions: List<String>
     )
 
-    fun customizeApk(apkPath: String, options: BuildOptions): Boolean {
+    /**
+     * @param temporaryFiles filled with the files this customization created;
+     *        they have to stay on disk until the archive has been written, so the
+     *        caller deletes them afterwards.
+     */
+    fun customizeApk(apkPath: String, options: BuildOptions, temporaryFiles: MutableList<File>): Boolean {
         return modifyApk(apkPath) { module ->
             val manifest = module.androidManifestBlock
             val oldPackage = manifest.packageName
@@ -217,7 +222,7 @@ object ApkToolboxManager {
             // carries, even if the APK file time happens to look unchanged (an
             // in-place update, a restore from a backup, a rebuilt APK with the
             // same timestamp).
-            writeExportToken(module)
+            writeExportToken(module, File(apkPath).parentFile ?: File("."))?.let { temporaryFiles.add(it) }
 
             options.excludedArches.forEach { arch ->
                 val toRemove = module.zipEntryMap.listInputSources().filter { it.name.startsWith("lib/$arch/") }
@@ -596,22 +601,29 @@ object ApkToolboxManager {
     }
 
     /**
-     * Writes a token that is unique per export. `MainMenuActivity` of the
+     * Adds a token that is unique per export. `MainMenuActivity` of the
      * exported app compares it with the one it unpacked last time, so a fresh
      * build always starts from the project inside this APK.
+     *
+     * The file must stay on disk: `module.add` only remembers the reference and
+     * reads the bytes later, in `module.writeApk()`. Deleting the file here made
+     * the whole build fail with "Build and optimization error!" (the writer threw
+     * on the missing entry), so the caller closes the archive first and deletes
+     * it afterwards.
      */
-    private fun writeExportToken(module: ApkModule) {
+    fun writeExportToken(module: ApkModule, directory: File): File? {
         val token = System.currentTimeMillis().toString(16) + "-" + java.util.UUID.randomUUID().toString()
-        val tempFile = File.createTempFile("newcatroid_export_token", ".txt")
-        try {
+        return try {
+            val tempFile = File(directory, "newcatroid_export_token_${System.currentTimeMillis()}.txt")
+            tempFile.parentFile?.mkdirs()
             tempFile.writeText(token)
             module.zipEntryMap.remove(EXPORT_TOKEN_ASSET)
             module.add(FileInputSource(tempFile, EXPORT_TOKEN_ASSET))
-            Log.i(TAG, "Wrote the export token $token")
+            Log.i(TAG, "Added the export token $token (${tempFile.absolutePath})")
+            tempFile
         } catch (e: Exception) {
             Log.e(TAG, "Cannot write the export token", e)
-        } finally {
-            tempFile.delete()
+            null
         }
     }
 
@@ -758,10 +770,19 @@ object ApkToolboxManager {
         }
     }
 
+    /**
+     * Why the last [modifyApk] returned `false`. The dialog shows it, because
+     * "Build and optimization error!" alone does not say which step broke.
+     */
+    @Volatile
+    var lastModifyError: String? = null
+        private set
+
     private fun modifyApk(apkPath: String, action: (ApkModule) -> Unit): Boolean {
         var module: ApkModule? = null
         val tempFile = File("$apkPath.tmp")
         val originalFile = File(apkPath)
+        lastModifyError = null
 
         return try {
             if (!originalFile.exists()) return false
@@ -792,7 +813,8 @@ object ApkToolboxManager {
             }
             true
         } catch (e: Exception) {
-            e.printStackTrace()
+            lastModifyError = "${e.javaClass.name}: ${e.message ?: "(no message)"}"
+            Log.e(TAG, "modifyApk failed for $apkPath", e)
             try { module?.close() } catch (ignored: Exception) {}
             tempFile.delete()
             false

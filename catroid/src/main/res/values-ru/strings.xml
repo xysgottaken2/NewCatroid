@@ -468,6 +468,7 @@
     <string name="error_template_no_pc_title">Шаблон старше проекта</string>
     <string name="error_template_no_pc">Шаблон «%1$s» собран до появления блоков ПК-игр и датчиков памяти. Собранный APK открыл бы проект без них, поэтому сборка остановлена. Выберите шаблон с пометкой «PC blocks».</string>
     <string name="error_build_optimization">Ошибка сборки и оптимизации APK!</string>
+    <string name="error_build_optimization_reason">Не удалось изменить APK-шаблон: %1$s</string>
     <string name="standalone_splash_loading">Загрузка проекта...</string>
     <string name="standalone_splash_unpacking">Распаковка проекта...</string>
     <string name="standalone_splash_preparing">Подготовка...</string>

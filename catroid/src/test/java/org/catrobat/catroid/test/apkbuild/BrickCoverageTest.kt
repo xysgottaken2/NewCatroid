@@ -161,6 +161,26 @@ class BrickCoverageTest {
         assertEquals(listOf("PcLaunchGameBrick"), result.missing)
     }
 
+    /**
+     * The build dialog refuses a template that lacks a project class, and the
+     * message it shows is built from `missingSummary`. It has to name the classes
+     * the user's project needs, because that is what the next template must have.
+     */
+    @Test
+    fun theSummaryNamesTheMissingProjectClasses() {
+        val apk = apkWithDex("Lorg/catrobat/catroid/content/bricks/WaitBrick;")
+        val result = BrickCoverage.check(apk, listOf("WaitBrick", "PcLaunchGameBrick"))
+
+        assertFalse(result.isComplete)
+        assertEquals("PcLaunchGameBrick", result.missingSummary())
+
+        val many = BrickCoverage.check(
+            apk,
+            listOf("A1Brick", "A2Brick", "A3Brick", "A4Brick", "A5Brick", "A6Brick", "A7Brick", "A8Brick")
+        )
+        assertEquals("A1Brick, A2Brick, A3Brick, A4Brick, A5Brick, A6Brick, +2", many.missingSummary())
+    }
+
     @Test
     fun duplicatesAndBlankNamesAreIgnored() {
         val apk = apkWithDex("PcShowLauncherBrick")

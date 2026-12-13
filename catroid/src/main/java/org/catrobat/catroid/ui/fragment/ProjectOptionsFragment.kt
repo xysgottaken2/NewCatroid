@@ -896,15 +896,35 @@ class ProjectOptionsFragment : Fragment() {
                 allowedPermissions = allowedPermissions
             )
 
-            val customizationSuccess = withContext(Dispatchers.IO) {
-                ApkToolboxManager.customizeApk(unsignedApkFile.absolutePath, buildOptions)
+            // Files the customization put into the archive (the export token).
+            // APKEditor only stores a reference to them, so they have to stay on
+            // disk until the archive has been written - deleting one inside
+            // `customizeApk` made the build fail with a generic error.
+            val customizationFiles = mutableListOf<File>()
+            val customizationError = withContext(Dispatchers.IO) {
+                runCatching {
+                    ApkToolboxManager.customizeApk(
+                        unsignedApkFile.absolutePath,
+                        buildOptions,
+                        customizationFiles
+                    )
+                }
             }
 
             projectZipFile.delete()
 
+            val customizationSuccess = customizationError.getOrNull() == true
             if (!customizationSuccess) {
+                customizationFiles.forEach { runCatching { it.delete() } }
                 hideProgressDialog()
-                ToastUtil.showError(context, getString(R.string.error_build_optimization))
+                val reason = customizationError.exceptionOrNull()?.let {
+                    "${it.javaClass.simpleName}: ${it.message ?: ""}"
+                } ?: ApkToolboxManager.lastModifyError ?: "customizeApk returned false without an error"
+                Log.e("BUILD", "Patching the template failed: $reason", customizationError.exceptionOrNull())
+                ToastUtil.showError(
+                    context,
+                    getString(R.string.error_build_optimization_reason, reason.take(200))
+                )
                 unsignedApkFile.delete()
                 return@launch
             }
@@ -931,6 +951,9 @@ class ProjectOptionsFragment : Fragment() {
                 }
             }
 
+            // The archive is written and signed, the token files are no longer
+            // referenced by anything.
+            customizationFiles.forEach { runCatching { it.delete() } }
             unsignedApkFile.delete()
 
             // Verify the finished file, not the template: the export has to produce
