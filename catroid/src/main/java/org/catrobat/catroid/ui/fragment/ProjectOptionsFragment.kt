@@ -913,9 +913,15 @@ class ProjectOptionsFragment : Fragment() {
 
             projectZipFile.delete()
 
+            val cleanupExportTokens = {
+                // The token lives in `cacheDir/export_tokens`; delete the dir too.
+                customizationFiles.forEach { runCatching { it.parentFile?.deleteRecursively() ?: it.delete() } }
+                customizationFiles.clear()
+            }
+
             val customizationSuccess = customizationError.getOrNull() == true
             if (!customizationSuccess) {
-                customizationFiles.forEach { runCatching { it.delete() } }
+                cleanupExportTokens()
                 hideProgressDialog()
                 val reason = customizationError.exceptionOrNull()?.let {
                     "${it.javaClass.simpleName}: ${it.message ?: ""}"
@@ -953,7 +959,7 @@ class ProjectOptionsFragment : Fragment() {
 
             // The archive is written and signed, the token files are no longer
             // referenced by anything.
-            customizationFiles.forEach { runCatching { it.delete() } }
+            cleanupExportTokens()
             unsignedApkFile.delete()
 
             // Verify the finished file, not the template: the export has to produce

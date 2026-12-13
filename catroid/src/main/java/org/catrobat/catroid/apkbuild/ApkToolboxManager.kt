@@ -614,8 +614,11 @@ object ApkToolboxManager {
     fun writeExportToken(module: ApkModule, directory: File): File? {
         val token = System.currentTimeMillis().toString(16) + "-" + java.util.UUID.randomUUID().toString()
         return try {
-            val tempFile = File(directory, "newcatroid_export_token_${System.currentTimeMillis()}.txt")
-            tempFile.parentFile?.mkdirs()
+            // A directory of its own: the caller deletes the token files after the
+            // archive has been written, and nothing else may live in there.
+            val tokenDirectory = File(directory, "export_tokens")
+            tokenDirectory.mkdirs()
+            val tempFile = File(tokenDirectory, "token_${System.currentTimeMillis()}_${token.hashCode()}.txt")
             tempFile.writeText(token)
             module.zipEntryMap.remove(EXPORT_TOKEN_ASSET)
             module.add(FileInputSource(tempFile, EXPORT_TOKEN_ASSET))
