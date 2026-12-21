@@ -300,12 +300,17 @@ class ProjectOptionsFragment : Fragment() {
         switchPermOverlay.isChecked = scanResult.needsOverlay
         switchPermBackground.isChecked = scanResult.needsBackground
 
-        switchPython.isChecked = scanResult.hasPython
+        // `libcatroid.so` - the native ML and mesh engine - links against the
+        // Python, MNN and ONNX runtime libraries at once. When the project uses
+        // any feature that needs it (the AI blocks, the NN blocks), all three
+        // groups have to stay or the exported app cannot load the engine.
+        val needsCoreNatives = scanResult.hasMnn || scanResult.hasOnnx
+        switchPython.isChecked = scanResult.hasPython || needsCoreNatives
         switchQemu.isChecked = scanResult.hasQemu
         switchCompiler.isChecked = scanResult.hasCompiler
         switchMkit.isChecked = scanResult.hasMkit
-        switchOnnx.isChecked = scanResult.hasOnnx
-        switchMnn.isChecked = scanResult.hasMnn
+        switchOnnx.isChecked = scanResult.hasOnnx || needsCoreNatives
+        switchMnn.isChecked = scanResult.hasMnn || needsCoreNatives
 
         cgDetectedPermissions.removeAllViews()
         val addFriendlyPermissionChip = { text: String ->
@@ -829,6 +834,31 @@ class ProjectOptionsFragment : Fragment() {
             updateProgressDialogMessage(getString(R.string.verifying_template))
             val referencedClasses = withContext(Dispatchers.IO) {
                 ProjectScanner.referencedClasses(projectDir)
+            }
+            // `libcatroid.so` links against the Python, MNN and ONNX runtime
+            // libraries, so stripping any of those groups leaves the AI blocks
+            // of this project calling into an engine that cannot load - the app
+            // would crash in the middle of the game. Refuse that combination.
+            val needsCoreNatives = referencedClasses.any { className ->
+                ProjectScanner.CORE_NATIVE_BRICK.containsMatchIn(className) ||
+                    className.endsWith("LoadNNBrick") || className.endsWith("PredictNNBrick")
+            }
+            val strippedRuntimes = listOf("python", "mnn", "onnx").filter { it in excludedLibraries }
+            if (needsCoreNatives && strippedRuntimes.isNotEmpty()) {
+                hideProgressDialog()
+                Log.e("BUILD", "Export would strip ${strippedRuntimes.joinToString()} but the project needs the native ML engine")
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.error_native_libs_title)
+                    .setMessage(
+                        getString(
+                            R.string.error_native_libs,
+                            strippedRuntimes.joinToString(", "),
+                            strippedRuntimes.joinToString(", ")
+                        )
+                    )
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                return@launch
             }
             val missingClasses = withContext(Dispatchers.IO) {
                 TemplateManager.missingClasses(downloadedTemplateApk, referencedClasses)

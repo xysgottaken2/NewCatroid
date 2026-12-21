@@ -5,6 +5,30 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 
 public class MLBridge {
+    /**
+     * The native ML engine lives in `libcatroid.so`, which links against the MNN,
+     * ONNX and Python runtime libraries. An exported APK that excluded any of
+     * those groups cannot load it - the engine is then unavailable and every
+     * caller must check [isAvailable] before it touches a native method.
+     */
+    private static final boolean AVAILABLE;
+
+    static {
+        boolean loaded = false;
+        try {
+            System.loadLibrary("catroid");
+            loaded = true;
+        } catch (UnsatisfiedLinkError error) {
+            Log.e("MLBridge", "Native library 'catroid' is unavailable - ML blocks will not run", error);
+        }
+        AVAILABLE = loaded;
+    }
+
+    /** True when `libcatroid.so` loaded and the native ML engine can be used. */
+    public static boolean isAvailable() {
+        return AVAILABLE;
+    }
+
     public static native void nativeCreateRandomTensor(String name, int[] shape, boolean trainable);
     public static native void nativeCreateTensor(String name, int[] shape, float val, boolean trainable);
 

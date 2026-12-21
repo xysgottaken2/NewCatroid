@@ -47,6 +47,11 @@ public class LODMeshGroup implements Disposable {
     private static final float HYSTERESIS = 0.015f;
 
     public LODMeshGroup(ModelInstance instance) {
+        // Without the native mesh simplifier there is nothing to generate: the
+        // group simply stays empty and the model keeps its original meshes.
+        if (!NativeLODGenerator.isAvailable()) {
+            return;
+        }
         for (Node node : instance.nodes) {
             processNode(node);
         }

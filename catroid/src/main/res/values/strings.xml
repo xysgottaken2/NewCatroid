@@ -479,6 +479,8 @@
     <string name="verifying_template">Checking that the template can run this project...</string>
     <string name="error_template_incomplete_title">Template cannot run this project</string>
     <string name="error_template_incomplete">The template &quot;%1$s&quot; does not contain %2$s. The exported APK is that template with your project inside, so the project would fail to load and the app would close right after its splash screen. Build a fresh template from this version (the &quot;Build APK&quot; dialog lists it first) and try again.</string>
+    <string name="error_native_libs_title">AI blocks need the native runtimes</string>
+    <string name="error_native_libs">This project uses the AI/ML blocks, which run inside the native engine of the app. The export would remove the &quot;%1$s&quot; libraries that the engine needs to load, and the game would crash while it runs. Enable the %2$s switch(es) in the export dialog and build again.</string>
     <string name="error_signing_apk">Failed to sign compiled APK!</string>
     <string name="success_build">Build completed successfully!</string>
     <string name="share_apk_title">Save compiled APK: %1$s</string>

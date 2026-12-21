@@ -376,7 +376,12 @@ public class StageListener implements ApplicationListener {
 		threeDManager = new ThreeDManager();
 		threeDManager.init();
 
-        MLBridge.nativeResetEngine();
+        // A stripped export may not be able to load `libcatroid.so` (see
+        // MLBridge.isAvailable): the ML engine reset is then skipped instead of
+        // taking the whole stage down with an UnsatisfiedLinkError.
+        if (MLBridge.isAvailable()) {
+            MLBridge.nativeResetEngine();
+        }
 
 		sceneManager = new SceneManager(threeDManager);
 
@@ -2181,7 +2186,9 @@ public class StageListener implements ApplicationListener {
 
 		RenderManager.INSTANCE.dispose();
         org.catrobat.catroid.utils.NewCatroidMqttManager.INSTANCE.disconnectAll();
-        MLBridge.nativeResetEngine();
+        if (MLBridge.isAvailable()) {
+            MLBridge.nativeResetEngine();
+        }
 
         try {
             if (MainMenuActivity.pythonEngine != null) {

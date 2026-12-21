@@ -4,6 +4,13 @@ import java.io.File
 
 object ProjectScanner {
 
+    /**
+     * Brick names of the native ML engine (`libcatroid.so`): the PockeTensor
+     * (`Pt*`) and ML (`ML*`) blocks call into it, so an export that keeps them
+     * must also keep the runtime libraries the engine links against.
+     */
+    val CORE_NATIVE_BRICK = Regex("""\b(Pt|ML)[A-Z]""")
+
     data class ScanResult(
         val hasQemu: Boolean,
         val hasPython: Boolean,
@@ -108,7 +115,7 @@ object ProjectScanner {
                     if (line.contains("LoadNNBrick") || line.contains("PredictNNBrick")) {
                         hasOnnx = true
                     }
-                    if (line.contains("PtSetTrainingBrick") || line.contains("PtCreateTensorBrick")) {
+                    if (CORE_NATIVE_BRICK.containsMatchIn(line)) {
                         hasMnn = true
                     }
 
