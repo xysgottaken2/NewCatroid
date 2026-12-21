@@ -255,8 +255,8 @@ object TemplateManager {
      * branch is rebuilt (`gh release upload --clobber` in `apk-template.yml`),
      * so the file name alone is not a valid cache key: a re-export would
      * silently build from a template that predates the current code. The stamp
-     * file stores the asset's `updated_at`, and the size check also catches a
-     * half written download.
+     * file (`<name>.stamp`) stores the asset's `updated_at`, and the size check
+     * also catches a half written download.
      */
     suspend fun downloadTemplate(
         context: Context,
