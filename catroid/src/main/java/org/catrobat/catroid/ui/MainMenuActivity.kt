@@ -114,6 +114,16 @@ class MainMenuActivity : BaseCastActivity(), ProjectLoadListener {
     private var startupCompleted = false
 
     /**
+     * Set while the terms-of-use dialog waits for the user's answer.
+     *
+     * Reading the terms can take minutes, and that is not a startup hang: the
+     * watchdog re-checks instead of stacking its "still starting" dialog on top
+     * of the terms dialog.
+     */
+    @Volatile
+    private var startupWaitingForTermsAnswer = false
+
+    /**
      * Set when the project of an exported app has been handed to the loader.
      *
      * An exported app can reach the project from two places: the terms-of-use
@@ -130,18 +140,25 @@ class MainMenuActivity : BaseCastActivity(), ProjectLoadListener {
         val startedAt = SystemClock.elapsedRealtime()
         startupWatchdogJob?.cancel()
         startupWatchdogJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(45_000)
-            if (startupCompleted || startupFailureReported || isFinishing || isDestroyed) return@launch
-            val elapsed = SystemClock.elapsedRealtime() - startedAt
-            Log.e(STARTUP_TAG, "startup.still-pending stage=$currentStartupStage elapsedMs=$elapsed")
-            try {
-                AlertDialog.Builder(this@MainMenuActivity)
-                    .setTitle("A inicialização ainda está em andamento")
-                    .setMessage("O aplicativo continua aguardando a etapa '$currentStartupStage' há ${elapsed / 1000}s. Consulte o Logcat (tag $STARTUP_TAG) para o último estágio registrado.")
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show()
-            } catch (dialogError: Throwable) {
-                Log.e(STARTUP_TAG, "startup.pending-dialog.failed", dialogError)
+            while (true) {
+                kotlinx.coroutines.delay(45_000)
+                if (startupCompleted || startupFailureReported || isFinishing || isDestroyed) return@launch
+                // The terms-of-use dialog waits for the user's answer, and a
+                // reader may take minutes with it: that is not a startup hang.
+                // Re-check later instead of stacking this dialog on top of it.
+                if (startupWaitingForTermsAnswer) continue
+                val elapsed = SystemClock.elapsedRealtime() - startedAt
+                Log.e(STARTUP_TAG, "startup.still-pending stage=$currentStartupStage elapsedMs=$elapsed")
+                try {
+                    AlertDialog.Builder(this@MainMenuActivity)
+                        .setTitle("A inicialização ainda está em andamento")
+                        .setMessage("O aplicativo continua aguardando a etapa '$currentStartupStage' há ${elapsed / 1000}s. Consulte o Logcat (tag $STARTUP_TAG) para o último estágio registrado.")
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                } catch (dialogError: Throwable) {
+                    Log.e(STARTUP_TAG, "startup.pending-dialog.failed", dialogError)
+                }
+                return@launch
             }
         }
     }
@@ -741,9 +758,11 @@ class MainMenuActivity : BaseCastActivity(), ProjectLoadListener {
         }
         if (BuildConfig.FEATURE_APK_GENERATOR_ENABLED) {
             // An exported app has one screen and one project: no terms answer
-            // means no project yet, and the dialog above starts it.
+            // means no project yet, and only this dialog can write one. Logging
+            // and returning here left every fresh install on the splash screen
+            // for ever - `startStandaloneProjectIfAllowed()` never ran.
             if (oldPrivacyPolicy != Constants.CATROBAT_TERMS_OF_USE_ACCEPTED) {
-                Log.i(STARTUP_TAG, "standalone.project.pending-terms-of-use")
+                runStartupStage("standalone.show-terms-of-use") { showTermsOfUseDialog() }
             } else {
                 runStartupStage("standalone.continue-start") { startStandaloneProjectIfAllowed() }
             }
@@ -770,12 +789,12 @@ class MainMenuActivity : BaseCastActivity(), ProjectLoadListener {
      * Asks for the terms of use before anything else runs.
      *
      * The answer is stored, and the stored value is what gates the project of an
-     * exported app: `loadContent()` only opens the bundled project once it is
-     * [Constants.CATROBAT_TERMS_OF_USE_ACCEPTED]. An empty implementation here
-     * therefore left every exported APK on a black splash screen - the dialog was
-     * never shown, so the value was never written.
+     * exported app: `startStandaloneProjectIfAllowed()` only unpacks and opens
+     * the bundled project once it is [Constants.CATROBAT_TERMS_OF_USE_ACCEPTED].
+     * A dialog that is never shown leaves the app on the splash screen for ever.
      */
     private fun showTermsOfUseDialog() {
+        startupWaitingForTermsAnswer = true
         try {
             val binding = DialogTermsOfUseBinding.inflate(layoutInflater)
             binding.dialogTermsOfUseTextViewInfo.setText(R.string.dialog_terms_of_use_info)
@@ -812,6 +831,7 @@ class MainMenuActivity : BaseCastActivity(), ProjectLoadListener {
     }
 
     fun handleAgreedToPrivacyPolicyButton() {
+        startupWaitingForTermsAnswer = false
         PreferenceManager.getDefaultSharedPreferences(this)
             .edit()
             .putInt(
