@@ -61,7 +61,11 @@ object TemplateManager {
         /** `fork` = built from this repository, `upstream` = the legacy list. */
         val source: String = "upstream",
         /** Hint only - the real check is [templateSupportsPc]. */
-        val supportsPc: Boolean = false
+        val supportsPc: Boolean = false,
+        /** Asset `updated_at` from the releases API - the cache stamp. */
+        val assetUpdatedAt: String = "",
+        /** Asset size in bytes; 0 when the source does not report one. */
+        val assetSize: Long = 0L
     ) {
         /** Label shown in the spinner. */
         fun label(): String {
@@ -125,7 +129,9 @@ object TemplateManager {
                                 fileName = name,
                                 downloadUrl = url,
                                 source = "fork",
-                                supportsPc = pcBuild
+                                supportsPc = pcBuild,
+                                assetUpdatedAt = asset.optString("updated_at", ""),
+                                assetSize = asset.optLong("size", 0L)
                             )
                         )
                     }
@@ -134,10 +140,15 @@ object TemplateManager {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to fetch the templates of $repository: ${e.message}", e)
         }
-        // PC capable first, then newest version string.
+        // PC capable first, then newest. The `NewCatroid-Template` release has no
+        // version in its tag but is rebuilt from the branch tip on every push
+        // (`.github/workflows/apk-template.yml` re-uploads the asset in place),
+        // so it always sorts as the newest template.
         return list.sortedWith(
             compareByDescending<TemplateRelease> { it.supportsPc }
-                .thenByDescending { versionKey(it.tagName) }
+                .thenByDescending {
+                    if (it.tagName == PC_TEMPLATE_RELEASE_TAG) "99999999" else versionKey(it.tagName)
+                }
         )
     }
 
@@ -236,20 +247,37 @@ object TemplateManager {
         return BrickCoverage.check(apk, classNames).missing
     }
 
+    /**
+     * Downloads [template] into `cacheDir/templates`, reusing a previous
+     * download only when it is still the same asset.
+     *
+     * The fork template is re-published under the *same file name* whenever the
+     * branch is rebuilt (`gh release upload --clobber` in `apk-template.yml`),
+     * so the file name alone is not a valid cache key: a re-export would
+     * silently build from a template that predates the current code. The stamp
+     * file stores the asset's `updated_at`, and the size check also catches a
+     * half written download.
+     */
     suspend fun downloadTemplate(
         context: Context,
-        downloadUrl: String,
-        fileName: String,
+        template: TemplateRelease,
         onProgress: (Int) -> Unit
     ): File? = withContext(Dispatchers.IO) {
+        val fileName = template.fileName
         val destFile = File(context.cacheDir, "templates/$fileName")
-        if (destFile.exists() && destFile.length() > 0) {
+        val stampFile = File(destFile.path + ".stamp")
+        val stamp = template.assetUpdatedAt.ifEmpty { "size=${template.assetSize}" }
+        val cacheIsCurrent = destFile.exists() && destFile.length() > 0 &&
+            (template.assetSize <= 0L || destFile.length() == template.assetSize) &&
+            stampFile.exists() && stampFile.readText() == stamp
+        if (cacheIsCurrent) {
             return@withContext destFile
         }
         destFile.parentFile?.mkdirs()
+        stampFile.delete()
 
         val request = Request.Builder()
-            .url(downloadUrl)
+            .url(template.downloadUrl)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
             .header("Accept", "*/*")
             .build()
@@ -275,11 +303,13 @@ object TemplateManager {
                         }
                     }
                 }
+                stampFile.writeText(stamp)
                 return@withContext destFile
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to download template", e)
             destFile.delete()
+            stampFile.delete()
             return@withContext null
         }
     }

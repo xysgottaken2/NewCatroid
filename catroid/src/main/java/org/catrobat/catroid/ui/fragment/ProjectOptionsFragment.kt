@@ -419,7 +419,16 @@ class ProjectOptionsFragment : Fragment() {
                         }
                     }
 
-                    var defaultIndex = if (bestMatchIndex != -1) bestMatchIndex else 0
+                    // The template of this repository is rebuilt from the branch
+                    // tip and is always the right default for a project of this
+                    // branch. The version match below only picks between the
+                    // legacy upstream templates, where the closest version wins.
+                    val forkIndex = availableTemplates.indexOfFirst { it.source == "fork" }
+                    var defaultIndex = when {
+                        forkIndex >= 0 -> forkIndex
+                        bestMatchIndex != -1 -> bestMatchIndex
+                        else -> 0
+                    }
                     // A project that uses the PC game blocks needs a template that has
                     // them; preselect the first one that advertises the support.
                     if (scanResult.hasPcGames) {
@@ -801,7 +810,7 @@ class ProjectOptionsFragment : Fragment() {
 
         lifecycleScope.launch(Dispatchers.Main) {
             val downloadedTemplateApk = TemplateManager.downloadTemplate(
-                context, template.downloadUrl, template.fileName
+                context, template
             ) { progress ->
                 updateProgressDialogMessage(getString(R.string.downloading_template_progress, progress))
             }
