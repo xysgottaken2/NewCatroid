@@ -36,10 +36,11 @@ import java.io.File
 
 /**
  * Tests for the opt-in GPU compatibility fix (?newcatroid_gpu_fix=1): the
- * page bootstrap, the loader propagation shim and the reviewed-worker SHA
- * gate. The shim itself (clip-distance strip + BC texture fallback) lives in
- * res/raw/newcatroid_gpu_fix.js and is only appended to the reviewed
- * PlayGTA5 worker - an unknown worker must never be patched.
+ * page bootstrap, the loader propagation shim and the worker injection. The
+ * shim itself (clip-distance strip + BC texture fallback) lives in
+ * res/raw/newcatroid_gpu_fix.js and is appended to every worker build -
+ * its guards make it a no-op on engines that do not expose the symbols it
+ * patches, so no reviewed-hash gate is required (unlike the alpha fix).
  *
  * Pure JVM (FileDocumentStore over a real temp directory + the real
  * HttpServerEngine over loopback).
