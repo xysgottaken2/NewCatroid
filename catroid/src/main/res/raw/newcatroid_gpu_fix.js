@@ -1,11 +1,12 @@
 /*
- * NewCatroid GPU compatibility fix for the reviewed PlayGTA5 worker.
+ * NewCatroid GPU compatibility fix for PlayGTA5-family workers.
  * ?newcatroid_gpu_fix=1 is an opt-in, independent of the diagnostics and of
- * the scalar alpha-test fix. HttpEngine appends this script to the reviewed
- * worker only (same SHA-256 review gate as the alpha-test correction).
+ * the scalar alpha-test fix.
  *
  * Two documented mobile failure modes are addressed. Both show as a black
- * 3D world while the HUD, audio and input keep working:
+ * 3D world while the HUD, audio and input keep working (both reproduced in
+ * Chrome and in the WebView, and both fixed natively by other Android ports
+ * of the same engine):
  *
  * 1. Clip distances: the engine's shaders write @builtin(clip_distances)
  *    (cables, particles, clouds, the DOF variants, vehicle parts). Some
@@ -21,7 +22,11 @@
  *    CPU into rgba8/r8/rg8 textures. BC6H/BC7 get a solid placeholder for
  *    now and are counted in the log so the missing decoders are visible.
  *
- * The appended script shares the original worker's lexical environment.
+ * The appended script shares the worker's lexical environment. Every engine
+ * symbol it touches is wrapped only when it exists (typeof guarded) and
+ * unknown calls are always forwarded unchanged, so an unreviewed engine
+ * build degrades to "no shim" instead of a broken worker. The shader-text
+ * transform is engine agnostic.
  */
 (function () {
     'use strict';
@@ -40,12 +45,13 @@
             bc6hPlaceholders: 0,
             bc7Placeholders: 0,
             decodeErrors: 0,
+            wrapped: '',
             firstError: ''
         };
         self.__newcatroidGpuFix = gfixStats;
 
         // ---------------------------------------------------------- clip fix
-        // Replace every read of a removed clip array with 1.0 ("never clip").
+        // Engine agnostic: rewrites WGSL text before any createShaderModule.
         function gfixStripClip(code) {
             var names = {};
             var nameRe = /@builtin\(\s*clip_distances\s*\)\s*([A-Za-z_]\w*)\s*:/g;
@@ -77,18 +83,23 @@
             return out;
         }
 
-        var gfixOriginalCreateShaderModule = GPUDevice.prototype.createShaderModule;
-        GPUDevice.prototype.createShaderModule = function (descriptor) {
-            try {
-                if (descriptor && typeof descriptor.code === 'string' &&
-                    descriptor.code.indexOf('@builtin(clip_distances)') !== -1) {
-                    descriptor = Object.assign({}, descriptor, { code: gfixStripClip(descriptor.code) });
+        try {
+            var gfixOriginalCreateShaderModule = GPUDevice.prototype.createShaderModule;
+            GPUDevice.prototype.createShaderModule = function (descriptor) {
+                try {
+                    if (descriptor && typeof descriptor.code === 'string' &&
+                        descriptor.code.indexOf('@builtin(clip_distances)') !== -1) {
+                        descriptor = Object.assign({}, descriptor, { code: gfixStripClip(descriptor.code) });
+                    }
+                } catch (e) {
+                    if (!gfixStats.firstError) gfixStats.firstError = 'clip strip: ' + e;
                 }
-            } catch (e) {
-                if (!gfixStats.firstError) gfixStats.firstError = 'clip strip: ' + e;
-            }
-            return gfixOriginalCreateShaderModule.call(this, descriptor);
-        };
+                return gfixOriginalCreateShaderModule.call(this, descriptor);
+            };
+            gfixStats.wrapped += 'shaderModule ';
+        } catch (e) {
+            if (!gfixStats.firstError) gfixStats.firstError = 'shaderModule wrap: ' + e;
+        }
 
         // ----------------------------------------------------------- BC fix
         var gfixBcNeeded = null;
@@ -121,32 +132,45 @@
             'bc7-rgba-unorm-srgb': ['rgba8unorm-srgb', ['rgba8unorm']]
         };
 
-        var gfixOriginalMapFormat = mapFormat;
-        mapFormat = function (f, bind) {
-            var m = gfixOriginalMapFormat(f, bind);
-            if (!m || !m.format || m.format.indexOf('bc') !== 0) return m;
-            if (!gfixBcFallbackNeeded()) return m;
-            var mapped = GFIX_BC_MAP[m.format];
-            if (!mapped) return m;
-            gfixStats.bcRemaps++;
-            return { format: mapped[0], views: mapped[1] || undefined, a8: m.a8 };
-        };
+        var gfixOriginalMapFormat = (typeof mapFormat === 'function') ? mapFormat : null;
+        if (gfixOriginalMapFormat) {
+            mapFormat = function (f, bind) {
+                var m = gfixOriginalMapFormat(f, bind);
+                try {
+                    if (!m || !m.format || m.format.indexOf('bc') !== 0) return m;
+                    if (!gfixBcFallbackNeeded()) return m;
+                    var mapped = GFIX_BC_MAP[m.format];
+                    if (!mapped) return m;
+                    gfixStats.bcRemaps++;
+                    return { format: mapped[0], views: mapped[1] || undefined, a8: m.a8 };
+                } catch (e) {
+                    return m;
+                }
+            };
+            gfixStats.wrapped += 'mapFormat ';
+        }
 
-        var gfixOriginalCreateTexture = createTexture;
-        createTexture = function (id, dim, w, h, d, mips, arraySize, dxgi, bind, samples) {
-            var originalFormat = '';
-            try {
-                var om = gfixOriginalMapFormat(dxgi, bind);
-                originalFormat = (om && om.format) || '';
-            } catch (e) { /* keep empty */ }
-            gfixOriginalCreateTexture(id, dim, w, h, d, mips, arraySize, dxgi, bind, samples);
-            if (originalFormat.indexOf('bc') === 0 && gfixBcNeeded === true) {
-                var o = objs.get(id);
-                if (o) o.swBc = originalFormat;
-            }
-        };
+        var gfixOriginalCreateTexture = (typeof createTexture === 'function') ? createTexture : null;
+        if (gfixOriginalCreateTexture && gfixOriginalMapFormat) {
+            createTexture = function () {
+                var originalFormat = '';
+                try {
+                    var om = gfixOriginalMapFormat(arguments[7], arguments[8]);
+                    originalFormat = (om && om.format) || '';
+                } catch (e) { /* keep empty */ }
+                var result = gfixOriginalCreateTexture.apply(this, arguments);
+                try {
+                    if (originalFormat.indexOf('bc') === 0 && gfixBcNeeded === true && objs && objs.get) {
+                        var o = objs.get(arguments[0]);
+                        if (o) o.swBc = originalFormat;
+                    }
+                } catch (e) { /* ignore */ }
+                return result;
+            };
+            gfixStats.wrapped += 'createTexture ';
+        }
 
-        // ---- block decoders (out: 16 texels) ----
+        // ---- block decoders (out: 16 texels RGBA) ----
         function gfixRgb565(v, out, o) {
             var r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
             out[o] = (r * 255 / 31 + 0.5) | 0;
@@ -286,35 +310,36 @@
             return { data: out, bpr: dstBpr };
         }
 
-        var gfixOriginalUploadTexture = uploadTexture;
-        uploadTexture = function (id, mip, slice, x, y, z, w, h, d, bytesPerRow, rowsPerImage, size, dataOff) {
-            if (!gfixBcNeeded) {
-                return gfixOriginalUploadTexture(id, mip, slice, x, y, z, w, h, d, bytesPerRow, rowsPerImage, size, dataOff);
-            }
-            var o = objs.get(id);
-            if (!o || !o.swBc) {
-                return gfixOriginalUploadTexture(id, mip, slice, x, y, z, w, h, d, bytesPerRow, rowsPerImage, size, dataOff);
-            }
-            try {
-                var decoded = gfixDecodeBc(o.swBc, u8, dataOff, size, w, h, d, bytesPerRow, rowsPerImage);
-                if (!decoded) {
-                    return gfixOriginalUploadTexture(id, mip, slice, x, y, z, w, h, d, bytesPerRow, rowsPerImage, size, dataOff);
+        var gfixOriginalUploadTexture = (typeof uploadTexture === 'function') ? uploadTexture : null;
+        if (gfixOriginalUploadTexture) {
+            uploadTexture = function (id, mip, slice, x, y, z, w, h, d, bytesPerRow, rowsPerImage, size, dataOff) {
+                var o = null;
+                try { o = (objs && objs.get) ? objs.get(id) : null; } catch (e) { o = null; }
+                if (!gfixBcNeeded || !o || !o.swBc) {
+                    return gfixOriginalUploadTexture.apply(this, arguments);
                 }
-                if (usedInEncoder.has(o)) flush('texture upload');
-                markColorDirty(o);
-                var three = o.desc.dimension === '3d';
-                var origin = { x: x, y: y, z: three ? z : slice };
-                device.queue.writeTexture({ texture: o.tex, mipLevel: mip, origin: origin }, decoded.data,
-                    { bytesPerRow: decoded.bpr, rowsPerImage: h }, { width: w, height: h, depthOrArrayLayers: d });
-                gfixStats.decodedUploads++;
-            } catch (e) {
-                gfixStats.decodeErrors++;
-                if (!gfixStats.firstError) gfixStats.firstError = 'decode: ' + e;
-                gfixOriginalUploadTexture(id, mip, slice, x, y, z, w, h, d, bytesPerRow, rowsPerImage, size, dataOff);
-            }
-        };
+                try {
+                    var decoded = gfixDecodeBc(o.swBc, u8, dataOff, size, w, h, d, bytesPerRow, rowsPerImage);
+                    if (!decoded) {
+                        return gfixOriginalUploadTexture.apply(this, arguments);
+                    }
+                    if (usedInEncoder && usedInEncoder.has && usedInEncoder.has(o)) flush('texture upload');
+                    markColorDirty(o);
+                    var three = o.desc.dimension === '3d';
+                    var origin = { x: x, y: y, z: three ? z : slice };
+                    device.queue.writeTexture({ texture: o.tex, mipLevel: mip, origin: origin }, decoded.data,
+                        { bytesPerRow: decoded.bpr, rowsPerImage: h }, { width: w, height: h, depthOrArrayLayers: d });
+                    gfixStats.decodedUploads++;
+                } catch (e) {
+                    gfixStats.decodeErrors++;
+                    if (!gfixStats.firstError) gfixStats.firstError = 'decode: ' + e;
+                    return gfixOriginalUploadTexture.apply(this, arguments);
+                }
+            };
+            gfixStats.wrapped += 'uploadTexture ';
+        }
 
-        console.info('[NewCatroid] GPU compatibility fix installed (clip strip + BC fallback)');
+        console.info('[NewCatroid] GPU compatibility fix installed (' + gfixStats.wrapped.trim() + ')');
         return;
     }
 

@@ -84,9 +84,14 @@ class GpuFixInjectionTest {
         assertEquals("self.io = true;", rawHttpRequest(port, "GET", "/game/io_worker.js?newcatroid_gpu_fix=1").bodyText())
     }
 
-    @Test fun `unreviewed worker is never patched`() {
+    @Test fun `gpu fix shim is appended to any worker build`() {
+        // The shim guards every engine symbol it touches, so it is appended
+        // to unreviewed workers too (guarded mode); only the alpha-test fix
+        // keeps the hard reviewed-hash gate.
         val original = File(root, "wgpu_worker.js").readText()
-        assertEquals(original, rawHttpRequest(port, "GET", "/game/wgpu_worker.js?newcatroid_gpu_fix=1").bodyText())
+        val served = rawHttpRequest(port, "GET", "/game/wgpu_worker.js?newcatroid_gpu_fix=1").bodyText()
+        assertTrue(served.startsWith(original))
+        assertTrue(served.endsWith("\n$bootstrap\n"))
     }
 
     @Test fun `script endpoint serves the shim and supports HEAD`() {

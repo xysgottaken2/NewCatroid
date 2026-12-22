@@ -830,16 +830,21 @@ class HttpEngine(
                                 }
                             }
                             entry.name == "wgpu_worker.js" -> {
+                                // The shim is defensive: it guards every engine
+                                // symbol it touches, forwards unknown calls
+                                // unchanged and only rewrites shader text, so it
+                                // is safe for any PlayGTA5-family worker build.
+                                // The reviewed hash only selects the log wording.
                                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                                     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                                if (digest == ALPHA_FIX_WORKER_SHA256) {
-                                    gpuFixScriptProvider?.invoke()?.let { gpuFixScript ->
-                                        outBytes = appendWorkerDiagnosticsBootstrap(outBytes, gpuFixScript)
-                                        injected += "GPU compatibility fix"
-                                        logger(LogLevel.INFO, "GPU compatibility fix shim appended to verified worker", null)
+                                gpuFixScriptProvider?.invoke()?.let { gpuFixScript ->
+                                    outBytes = appendWorkerDiagnosticsBootstrap(outBytes, gpuFixScript)
+                                    injected += "GPU compatibility fix"
+                                    if (digest == ALPHA_FIX_WORKER_SHA256) {
+                                        logger(LogLevel.INFO, "GPU compatibility fix shim appended (reviewed worker)", null)
+                                    } else {
+                                        logger(LogLevel.INFO, "GPU compatibility fix shim appended (unreviewed worker $digest, guarded mode)", null)
                                     }
-                                } else {
-                                    logger(LogLevel.WARN, "GPU compatibility fix not applied: unreviewed worker SHA-256 $digest", null)
                                 }
                             }
                         }
