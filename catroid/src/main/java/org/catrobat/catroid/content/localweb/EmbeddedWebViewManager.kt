@@ -77,6 +77,49 @@ object EmbeddedWebViewManager {
         }
     }
 
+    /** True when [url] is a plain http(s) URL the user may approve loading. */
+    fun isHttpUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return try {
+            val uri = Uri.parse(url.trim())
+            val scheme = uri.scheme?.lowercase()
+            (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private val userApprovedOrigins: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Remembers (for this session) that the user explicitly accepted loading
+     * [url]'s origin in the embedded WebView. External pages are still never
+     * opened without that confirmation.
+     */
+    fun approveOriginForSession(url: String?) {
+        val origin = originOf(url) ?: return
+        userApprovedOrigins.add(origin)
+    }
+
+    /** True when the user already accepted this origin in the current session. */
+    fun isUserApprovedOrigin(url: String?): Boolean {
+        val origin = originOf(url) ?: return false
+        return origin in userApprovedOrigins
+    }
+
+    private fun originOf(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val uri = Uri.parse(url.trim())
+            val scheme = uri.scheme?.lowercase() ?: return null
+            val host = uri.host?.lowercase() ?: return null
+            if (uri.port != -1) "$scheme://$host:${uri.port}" else "$scheme://$host"
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /**
      * Opens [url] in the embedded WebView. When a WebView is already open it
      * is navigated to the new URL instead of stacking another activity, so
@@ -90,11 +133,13 @@ object EmbeddedWebViewManager {
             lastError = "Empty URL"
             return false
         }
-        if (!isAllowedOrigin(trimmed)) {
-            lastError = "Navigation to external origin blocked: $trimmed (only local server URLs are allowed by default)"
+        if (!isAllowedOrigin(trimmed) && !isHttpUrl(trimmed)) {
+            lastError = "Navigation blocked (not an http(s) URL): $trimmed"
             Log.w(TAG, lastError!!)
             return false
         }
+        // External http(s) origins are fine to hand to the activity: it asks
+        // the user (open in the full browser or load here) before loading one.
         lastError = null
 
         val active = activeActivity

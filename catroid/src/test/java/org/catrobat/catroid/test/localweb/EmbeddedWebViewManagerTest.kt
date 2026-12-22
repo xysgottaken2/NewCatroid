@@ -76,9 +76,21 @@ class EmbeddedWebViewManagerTest {
     @Test
     fun `open rejects blocked urls and records an error`() {
         val context = RuntimeEnvironment.getApplication()
-        assertFalse(EmbeddedWebViewManager.open(context, "https://example.com/"))
+        assertFalse(EmbeddedWebViewManager.open(context, "javascript:alert(1)"))
         assertNotNull(EmbeddedWebViewManager.lastError)
         assertTrue(EmbeddedWebViewManager.lastError!!.contains("blocked", ignoreCase = true))
+    }
+
+    @Test
+    fun `open accepts external http urls and asks the user before loading`() {
+        val context = RuntimeEnvironment.getApplication()
+        // External pages are handed to the activity, which asks the user
+        // (open in browser / load here / cancel); the origin is never loaded
+        // silently - only after approveOriginForSession (the user's choice).
+        assertTrue(EmbeddedWebViewManager.open(context, "https://example.com/"))
+        assertFalse(EmbeddedWebViewManager.isUserApprovedOrigin("https://example.com/"))
+        EmbeddedWebViewManager.approveOriginForSession("https://example.com/")
+        assertTrue(EmbeddedWebViewManager.isUserApprovedOrigin("https://example.com/"))
     }
 
     @Test
