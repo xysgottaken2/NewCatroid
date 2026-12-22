@@ -61,7 +61,13 @@ object ApkToolboxManager {
         val projectZipFile: File,
         val excludedArches: List<String>,
         val excludedLibraries: List<String>,
-        val allowedPermissions: List<String>
+        val allowedPermissions: List<String>,
+        /** Terms of use accepted by the app without showing the dialog. */
+        val autoAcceptTerms: Boolean = false,
+        /** Loading screen layout written to `assets/export_config.json`. */
+        val splashSpec: SplashSpec? = null,
+        /** Folder holding the image files the splash spec references. */
+        val splashImageDir: File? = null
     )
 
     /**
@@ -214,6 +220,23 @@ object ApkToolboxManager {
 
             module.zipEntryMap.remove("assets/project.zip")
             module.add(FileInputSource(options.projectZipFile, "assets/project.zip"))
+
+            // Loading screen and terms behavior of the exported app (optional):
+            // the standalone startup reads `assets/export_config.json`, and the
+            // splash images live under `assets/splash/`.
+            if (options.splashSpec != null || options.autoAcceptTerms) {
+                val configFile = File.createTempFile("export_config", ".json")
+                configFile.writeText(ExportConfig.buildJson(options.autoAcceptTerms, options.splashSpec))
+                temporaryFiles.add(configFile)
+                module.add(FileInputSource(configFile, "assets/${ExportConfig.ASSET_NAME}"))
+                val imageDir = options.splashImageDir
+                options.splashSpec?.imageNames()?.forEach { name ->
+                    val image = imageDir?.let { File(it, name) }
+                    if (image != null && image.isFile) {
+                        module.add(FileInputSource(image, "assets/${ExportConfig.SPLASH_ASSET_DIR}$name"))
+                    }
+                }
+            }
 
             // An exported app keeps the project it unpacked in its private
             // storage and only unpacks `assets/project.zip` again when it knows

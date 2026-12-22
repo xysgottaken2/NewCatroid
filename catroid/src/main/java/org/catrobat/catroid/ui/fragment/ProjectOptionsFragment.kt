@@ -367,6 +367,39 @@ class ProjectOptionsFragment : Fragment() {
             updateOrientationTogglesVisuals()
         }
 
+        // Loading screen and terms of use of the exported app.
+        splashSpec = org.catrobat.catroid.apkbuild.SplashPersistence.load(project!!.directory) ?: splashSpec
+        val splashEditorName = etAppName.text?.toString()?.ifEmpty { null } ?: project!!.name
+        val splashEditorButton = com.google.android.material.button.MaterialButton(context).apply {
+            text = "Customize loading screen…"
+            isAllCaps = false
+            setOnClickListener {
+                val landscape = toggleGroupOrientation.checkedButtonId == R.id.btnLandscape
+                org.catrobat.catroid.ui.dialog.SplashEditorDialog(
+                    context = context,
+                    imageDir = org.catrobat.catroid.apkbuild.SplashPersistence.imagesDir(project!!.directory),
+                    initialSpec = splashSpec ?: org.catrobat.catroid.apkbuild.SplashSpec.default(splashEditorName),
+                    landscapePreview = landscape,
+                    appName = splashEditorName,
+                    pickImage = { onPicked ->
+                        pendingSplashImageTarget = onPicked
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+                        startActivityForResult(intent, REQUEST_PICK_SPLASH_IMAGE)
+                    },
+                    onSaved = { saved ->
+                        splashSpec = saved
+                        org.catrobat.catroid.apkbuild.SplashPersistence.save(project!!.directory, saved)
+                    }
+                ).show()
+            }
+        }
+        step1Container.addView(splashEditorButton)
+        step1Container.addView(SwitchMaterial(context).apply {
+            text = "Accept the app's terms of use automatically (skip the dialog)"
+            isChecked = splashAutoAcceptTerms
+            setOnCheckedChangeListener { _, checked -> splashAutoAcceptTerms = checked }
+        })
+
         var availableTemplates = listOf<TemplateManager.TemplateRelease>()
         var selectedTemplateIndex = -1
 
@@ -724,7 +757,7 @@ class ProjectOptionsFragment : Fragment() {
                         appName, packageName, versionName, versionCode, selectedOrientation,
                         template, excludedLibraries, excludedArches,
                         isCustomKeystore, selectedCustomKeystoreFile, customAlias, customPass,
-                        allowedPermissions
+                        allowedPermissions, splashAutoAcceptTerms, splashSpec
                     )
                 }
             }
@@ -759,6 +792,10 @@ class ProjectOptionsFragment : Fragment() {
 
     private var tvSelectedKeystorePathTag: TextView? = null
     private val REQUEST_CODE_SELECT_KEYSTORE = 1002
+    private val REQUEST_PICK_SPLASH_IMAGE = 1042
+    private var splashSpec: org.catrobat.catroid.apkbuild.SplashSpec? = null
+    private var splashAutoAcceptTerms = true
+    private var pendingSplashImageTarget: ((File) -> Unit)? = null
 
     private fun processProjectIcon(sourceFile: File, destFile: File): Boolean {
         return try {
@@ -806,7 +843,9 @@ class ProjectOptionsFragment : Fragment() {
         keystoreFile: File?,
         keystoreAlias: String?,
         keystorePass: String?,
-        allowedPermissions: List<String>
+        allowedPermissions: List<String>,
+        autoAcceptTerms: Boolean,
+        splashSpec: org.catrobat.catroid.apkbuild.SplashSpec?
     ) {
         val context = requireContext()
         val projectDir = project!!.directory
@@ -932,7 +971,10 @@ class ProjectOptionsFragment : Fragment() {
                 projectZipFile = projectZipFile,
                 excludedArches = excludedArches,
                 excludedLibraries = excludedLibraries,
-                allowedPermissions = allowedPermissions
+                allowedPermissions = allowedPermissions,
+                autoAcceptTerms = autoAcceptTerms,
+                splashSpec = splashSpec,
+                splashImageDir = org.catrobat.catroid.apkbuild.SplashPersistence.imagesDir(project!!.directory)
             )
 
             // Files the customization put into the archive (the export token).
@@ -2778,6 +2820,24 @@ class ProjectOptionsFragment : Fragment() {
                     showToast("Ошибка при сохранении изображения: ${e.message}")
                 }
             } ?: showToast(getRandomError())
+        }
+        if (requestCode == REQUEST_PICK_SPLASH_IMAGE && resultCode == Activity.RESULT_OK) {
+            val target = pendingSplashImageTarget
+            pendingSplashImageTarget = null
+            val uri = data?.data
+            if (uri != null && target != null) {
+                try {
+                    val dir = org.catrobat.catroid.apkbuild.SplashPersistence.imagesDir(project!!.directory)
+                    dir.mkdirs()
+                    val out = File(dir, "img_${System.currentTimeMillis()}.png")
+                    CatroidApplication.getAppContext().contentResolver.openInputStream(uri)?.use { input ->
+                        out.outputStream().use { input.copyTo(it) }
+                    }
+                    target.invoke(out)
+                } catch (e: Exception) {
+                    showToast("Could not copy image: ${e.message}")
+                }
+            }
         }
         if (requestCode == REQUEST_CODE_SELECT_KEYSTORE && resultCode == Activity.RESULT_OK) {
             data.data?.let { uri ->

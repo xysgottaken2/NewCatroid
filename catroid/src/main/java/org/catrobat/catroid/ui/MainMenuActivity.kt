@@ -495,11 +495,15 @@ class MainMenuActivity : BaseCastActivity(), ProjectLoadListener {
 
             Log.i(STARTUP_TAG, "startup.variant=${if (BuildConfig.FEATURE_APK_GENERATOR_ENABLED) "standalone" else "main-menu"}")
             if (BuildConfig.FEATURE_APK_GENERATOR_ENABLED) {
-                val splashBinding = runStartupStage("layout.inflate-standalone-splash") {
-                    ActivityMainMenuSplashscreenBinding.inflate(layoutInflater)
+                val splashView = runStartupStage("layout.inflate-standalone-splash") {
+                    // A custom loading screen (assets/export_config.json) wins
+                    // over the built-in one; the renderer is the same code the
+                    // export dialog previews with.
+                    org.catrobat.catroid.apkbuild.SplashRenderer.buildStandaloneSplash(this)
+                        ?: ActivityMainMenuSplashscreenBinding.inflate(layoutInflater).root
                 }
-                runStartupStage("layout.set-standalone-splash") { setContentView(splashBinding.root) }
-                logStartupLayout(splashBinding.root, "standalone-splash")
+                runStartupStage("layout.set-standalone-splash") { setContentView(splashView) }
+                logStartupLayout(splashView, "standalone-splash")
                 startStartupWatchdog()
 
                 lifecycleScope.launch {
@@ -762,7 +766,13 @@ class MainMenuActivity : BaseCastActivity(), ProjectLoadListener {
             // and returning here left every fresh install on the splash screen
             // for ever - `startStandaloneProjectIfAllowed()` never ran.
             if (oldPrivacyPolicy != Constants.CATROBAT_TERMS_OF_USE_ACCEPTED) {
-                runStartupStage("standalone.show-terms-of-use") { showTermsOfUseDialog() }
+                if (org.catrobat.catroid.apkbuild.ExportConfig.autoAcceptTerms(this)) {
+                    // Built with "accept the terms automatically": record the
+                    // acceptance and start the project right away.
+                    runStartupStage("standalone.auto-accept-terms") { handleAgreedToPrivacyPolicyButton() }
+                } else {
+                    runStartupStage("standalone.show-terms-of-use") { showTermsOfUseDialog() }
+                }
             } else {
                 runStartupStage("standalone.continue-start") { startStandaloneProjectIfAllowed() }
             }
