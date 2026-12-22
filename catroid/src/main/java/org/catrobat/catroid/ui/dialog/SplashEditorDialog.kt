@@ -50,6 +50,7 @@ class SplashEditorDialog(
     private lateinit var previewBox: FrameLayout
     private lateinit var layerList: LinearLayout
     private lateinit var props: LinearLayout
+    private lateinit var mainScrollView: ScrollView
 
     private var previewWidthPx = 0
     private var previewHeightPx = 0
@@ -58,7 +59,13 @@ class SplashEditorDialog(
         dialog = Dialog(context)
         dialog.setContentView(buildContent())
         dialog.show()
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        // A fixed, mostly-fullscreen window: the dialog has its own scrollbar,
+        // so the Save button and the property sheet can always be reached.
+        val screenHeight = context.resources.displayMetrics.heightPixels
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (screenHeight * 0.93f).toInt().coerceAtLeast(dp(400))
+        )
         renderPreview()
         rebuildLayers()
         rebuildProps()
