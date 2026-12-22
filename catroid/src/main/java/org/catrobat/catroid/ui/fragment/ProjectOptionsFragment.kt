@@ -995,8 +995,14 @@ class ProjectOptionsFragment : Fragment() {
             projectZipFile.delete()
 
             val cleanupExportTokens = {
-                // The token lives in `cacheDir/export_tokens`; delete the dir too.
-                customizationFiles.forEach { runCatching { it.parentFile?.deleteRecursively() ?: it.delete() } }
+                // The work files live in `cacheDir/export_tokens`; delete that
+                // dir too, but nothing else - deleting an arbitrary parent would
+                // wipe cacheDir itself and take the finished, signed APK with it.
+                customizationFiles.forEach { runCatching { it.delete() } }
+                customizationFiles.mapNotNull { it.parentFile }
+                    .distinct()
+                    .filter { it.name == "export_tokens" }
+                    .forEach { runCatching { it.deleteRecursively() } }
                 customizationFiles.clear()
             }
 

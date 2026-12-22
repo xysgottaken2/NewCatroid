@@ -225,10 +225,15 @@ object ApkToolboxManager {
             // the standalone startup reads `assets/export_config.json`, and the
             // splash images live under `assets/splash/`.
             if (options.splashSpec != null || options.autoAcceptTerms) {
-                // Next to the APK, like the export token: File.createTempFile
-                // without a directory uses java.io.tmpdir, which apps cannot
-                // write to on Android - the whole customization failed there.
-                val configFile = File.createTempFile("export_config", ".json", File(apkPath).parentFile ?: File("."))
+                // In the export_tokens work dir next to the APK (like the export
+                // token): File.createTempFile without a directory uses
+                // java.io.tmpdir, which apps cannot write to on Android, and a
+                // file placed directly next to the APK would make the export
+                // cleanup delete the whole folder - it removed the freshly
+                // signed APK and the build reported a signing failure.
+                val workDir = File(File(apkPath).parentFile ?: File("."), "export_tokens")
+                workDir.mkdirs()
+                val configFile = File.createTempFile("export_config", ".json", workDir)
                 configFile.writeText(ExportConfig.buildJson(options.autoAcceptTerms, options.splashSpec))
                 temporaryFiles.add(configFile)
                 module.add(FileInputSource(configFile, "assets/${ExportConfig.ASSET_NAME}"))
