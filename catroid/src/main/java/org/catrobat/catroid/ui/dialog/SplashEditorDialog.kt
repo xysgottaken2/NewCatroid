@@ -115,25 +115,33 @@ class SplashEditorDialog(
         layerTitle.setTextColor(Color.LTGRAY)
         root.addView(layerTitle)
 
+        // Everything that grows (layers, properties) lives in ONE scrollbar,
+        // with the buttons in a fixed footer below it.
+        mainScrollView = ScrollView(context)
+        val mainColumn = LinearLayout(context)
+        mainColumn.orientation = LinearLayout.VERTICAL
+        mainScrollView.addView(mainColumn)
+
         layerList = LinearLayout(context)
         layerList.orientation = LinearLayout.VERTICAL
-        root.addView(layerList)
+        mainColumn.addView(layerList)
 
         val propsTitle = TextView(context)
         propsTitle.text = "Properties"
         propsTitle.textSize = 16f
         propsTitle.setTextColor(Color.WHITE)
-        root.addView(propsTitle)
+        mainColumn.addView(propsTitle)
 
-        val propsScroll = ScrollView(context)
         props = LinearLayout(context)
         props.orientation = LinearLayout.VERTICAL
-        propsScroll.addView(props)
-        val propsParams = LinearLayout.LayoutParams(
+        mainColumn.addView(props)
+
+        val scrollParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            (context.resources.displayMetrics.heightPixels * 0.32f).toInt()
+            0,
+            1f
         )
-        root.addView(propsScroll, propsParams)
+        root.addView(mainScrollView, scrollParams)
 
         val bottom = LinearLayout(context)
         bottom.orientation = LinearLayout.HORIZONTAL
@@ -153,6 +161,14 @@ class SplashEditorDialog(
         root.addView(bottom)
 
         return root
+    }
+
+    /** Scrolls the content scrollbar down to the property sheet. */
+    private fun scrollToProperties() {
+        if (!::mainScrollView.isInitialized) return
+        mainScrollView.post {
+            mainScrollView.fullScroll(View.FOCUS_DOWN)
+        }
     }
 
     private fun smallButton(label: String, onClick: () -> Unit): Button {
@@ -191,11 +207,12 @@ class SplashEditorDialog(
         // Dragging the preview moves the selected layer.
         var lastX = 0f
         var lastY = 0f
-        root.setOnTouchListener { _, event ->
+        root.setOnTouchListener { view, event ->
             val index = selectedIndex
             if (index < 0 || index >= spec.elements.size) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
                     lastX = event.rawX
                     lastY = event.rawY
                     true
@@ -220,6 +237,7 @@ class SplashEditorDialog(
         renderPreview()
         rebuildLayers()
         rebuildProps()
+        scrollToProperties()
     }
 
     // ------------------------------------------------------------ layer list
@@ -258,6 +276,7 @@ class SplashEditorDialog(
             selectedIndex = index
             rebuildLayers()
             rebuildProps()
+            scrollToProperties()
         }
         row.addView(name)
 
