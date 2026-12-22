@@ -72,7 +72,8 @@ class HttpEngine(
     private val touchControlsScriptProvider: (() -> String?)? = null,
     private val gameDiagnosticsScriptProvider: (() -> String?)? = null,
     private val workerDiagnosticsBootstrapProvider: (() -> String?)? = null,
-    private val shaderCompatibilityScriptProvider: (() -> String?)? = null
+    private val shaderCompatibilityScriptProvider: (() -> String?)? = null,
+    private val gpuFixScriptProvider: (() -> String?)? = null
 ) {
 
     /** Cache of discovered entry points per directory (tree-relative path). */
@@ -335,6 +336,17 @@ class HttpEngine(
                 return
             }
             writeBuiltInScriptResponse(method, rawPath, script, "scalar alpha-test compatibility", isHead, out, record)
+            return
+        }
+
+        if (relativeToPrefix == GPU_FIX_PATH) {
+            val script = gpuFixScriptProvider?.invoke()
+            if (script == null) {
+                out.writeSimpleError(404, "Not Found", "404 Not Found (GPU fix unavailable)")
+                record.status = 404
+                return
+            }
+            writeBuiltInScriptResponse(method, rawPath, script, "GPU compatibility fix", isHead, out, record)
             return
         }
 
@@ -794,6 +806,40 @@ class HttpEngine(
                                     logger(LogLevel.WARN, "Scalar alpha-test correction not applied: unreviewed worker SHA-256 $digest", null)
                                 } else {
                                     logger(LogLevel.WARN, "Scalar alpha-test correction not applied: compatibility script unavailable for verified worker SHA-256 $digest", null)
+                                }
+                            }
+                        }
+                    }
+
+                    // The GPU compatibility fix (clip-distance strip + BC
+                    // texture fallback) is an independent opt-in with
+                    // ?newcatroid_gpu_fix=1 and uses the same reviewed-worker
+                    // SHA-256 gate as the scalar alpha-test correction.
+                    if (hasQueryFlag(query, GPU_FIX_QUERY)) {
+                        when {
+                            isHtml -> {
+                                if (gpuFixScriptProvider?.invoke() != null) {
+                                    outBytes = injectGameDiagnosticsScript(outBytes, GPU_FIX_PATH)
+                                    injected += "GPU fix page bootstrap"
+                                }
+                            }
+                            entry.name == "loader.js" -> {
+                                gpuFixScriptProvider?.invoke()?.let { gpuFixScript ->
+                                    outBytes = appendWorkerDiagnosticsBootstrap(outBytes, gpuFixScript)
+                                    injected += "GPU fix loader bootstrap"
+                                }
+                            }
+                            entry.name == "wgpu_worker.js" -> {
+                                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                                if (digest == ALPHA_FIX_WORKER_SHA256) {
+                                    gpuFixScriptProvider?.invoke()?.let { gpuFixScript ->
+                                        outBytes = appendWorkerDiagnosticsBootstrap(outBytes, gpuFixScript)
+                                        injected += "GPU compatibility fix"
+                                        logger(LogLevel.INFO, "GPU compatibility fix shim appended to verified worker", null)
+                                    }
+                                } else {
+                                    logger(LogLevel.WARN, "GPU compatibility fix not applied: unreviewed worker SHA-256 $digest", null)
                                 }
                             }
                         }
@@ -1439,6 +1485,8 @@ class HttpEngine(
         const val GAME_DIAGNOSTICS_QUERY = "newcatroid_debug"
         const val SHADER_COMPATIBILITY_PATH = "__newcatroid_shader_compat.js"
         const val ALPHA_FIX_QUERY = "newcatroid_alpha_fix"
+        const val GPU_FIX_PATH = "__newcatroid_gpu_fix.js"
+        const val GPU_FIX_QUERY = "newcatroid_gpu_fix"
         // shadany7824/playgta5 @ 2fb671adca55cd0317aa551b33ffd922f1639660
         const val ALPHA_FIX_WORKER_SHA256 = "e1b83d2b10a98d29d8f7ac45a4e42f68486144a8046df688667891af034716c7"
         const val ALPHA_FIX_WORKER_SOURCE_ID = "shadany7824/playgta5@2fb671adca55cd0317aa551b33ffd922f1639660/wgpu_worker.js"

@@ -65,7 +65,8 @@ class HttpServerEngine(
     private val touchControlsScriptProvider: (() -> String?)? = null,
     private val gameDiagnosticsScriptProvider: (() -> String?)? = null,
     private val workerDiagnosticsBootstrapProvider: (() -> String?)? = null,
-    private val shaderCompatibilityScriptProvider: (() -> String?)? = null
+    private val shaderCompatibilityScriptProvider: (() -> String?)? = null,
+    private val gpuFixScriptProvider: (() -> String?)? = null
 ) {
 
     @Volatile
@@ -120,7 +121,8 @@ class HttpServerEngine(
                 touchControlsScriptProvider,
                 gameDiagnosticsScriptProvider,
                 workerDiagnosticsBootstrapProvider,
-                shaderCompatibilityScriptProvider
+                shaderCompatibilityScriptProvider,
+                gpuFixScriptProvider
             )
 
             val socket: ServerSocket = try {

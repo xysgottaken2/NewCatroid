@@ -54,6 +54,7 @@ object LocalHttpServer {
     private var cachedGameDiagnosticsScript: String? = null
     private var cachedWorkerDiagnosticsBootstrap: String? = null
     private var cachedShaderCompatibilityScript: String? = null
+    private var cachedGpuFixScript: String? = null
 
     private fun touchControlsScript(): String? = readLocalScript(
         cached = cachedTouchControlsScript,
@@ -72,6 +73,12 @@ object LocalHttpServer {
         resourceId = org.catrobat.catroid.R.raw.newcatroid_shader_compat,
         description = "scalar alpha-test compatibility script"
     ) { cachedShaderCompatibilityScript = it }
+
+    private fun gpuFixScript(): String? = readLocalScript(
+        cached = cachedGpuFixScript,
+        resourceId = org.catrobat.catroid.R.raw.newcatroid_gpu_fix,
+        description = "GPU compatibility fix script"
+    ) { cachedGpuFixScript = it }
 
     private fun workerDiagnosticsBootstrap(): String? = readLocalScript(
         cached = cachedWorkerDiagnosticsBootstrap,
@@ -237,6 +244,7 @@ object LocalHttpServer {
             gameDiagnosticsScriptProvider = { gameDiagnosticsScript() },
             workerDiagnosticsBootstrapProvider = { workerDiagnosticsBootstrap() },
             shaderCompatibilityScriptProvider = { shaderCompatibilityScript() },
+            gpuFixScriptProvider = { gpuFixScript() },
             logger = { level, message, error ->
                 when (level) {
                     LogLevel.DEBUG -> Log.d(HTTP_LOG_TAG, message)
