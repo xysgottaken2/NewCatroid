@@ -26,6 +26,13 @@ object ApkToolboxManager {
 
     private const val TAG = "ApkToolbox"
 
+    /**
+     * Asset that tells the exported app which export it is looking at; written by
+     * [writeExportToken] and read by `MainMenuActivity` before it decides whether
+     * the project it unpacked earlier is still current.
+     */
+    const val EXPORT_TOKEN_ASSET = "assets/standalone_export_token.txt"
+
     init {
         if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
             Security.addProvider(BouncyCastleProvider())
@@ -54,10 +61,21 @@ object ApkToolboxManager {
         val projectZipFile: File,
         val excludedArches: List<String>,
         val excludedLibraries: List<String>,
-        val allowedPermissions: List<String>
+        val allowedPermissions: List<String>,
+        /** Terms of use accepted by the app without showing the dialog. */
+        val autoAcceptTerms: Boolean = false,
+        /** Loading screen layout written to `assets/export_config.json`. */
+        val splashSpec: SplashSpec? = null,
+        /** Folder holding the image files the splash spec references. */
+        val splashImageDir: File? = null
     )
 
-    fun customizeApk(apkPath: String, options: BuildOptions): Boolean {
+    /**
+     * @param temporaryFiles filled with the files this customization created;
+     *        they have to stay on disk until the archive has been written, so the
+     *        caller deletes them afterwards.
+     */
+    fun customizeApk(apkPath: String, options: BuildOptions, temporaryFiles: MutableList<File>): Boolean {
         return modifyApk(apkPath) { module ->
             val manifest = module.androidManifestBlock
             val oldPackage = manifest.packageName
@@ -202,6 +220,40 @@ object ApkToolboxManager {
 
             module.zipEntryMap.remove("assets/project.zip")
             module.add(FileInputSource(options.projectZipFile, "assets/project.zip"))
+
+            // Loading screen and terms behavior of the exported app (optional):
+            // the standalone startup reads `assets/export_config.json`, and the
+            // splash images live under `assets/splash/`.
+            if (options.splashSpec != null || options.autoAcceptTerms) {
+                // In the export_tokens work dir next to the APK (like the export
+                // token): File.createTempFile without a directory uses
+                // java.io.tmpdir, which apps cannot write to on Android, and a
+                // file placed directly next to the APK would make the export
+                // cleanup delete the whole folder - it removed the freshly
+                // signed APK and the build reported a signing failure.
+                val workDir = File(File(apkPath).parentFile ?: File("."), "export_tokens")
+                workDir.mkdirs()
+                val configFile = File.createTempFile("export_config", ".json", workDir)
+                configFile.writeText(ExportConfig.buildJson(options.autoAcceptTerms, options.splashSpec))
+                temporaryFiles.add(configFile)
+                module.add(FileInputSource(configFile, "assets/${ExportConfig.ASSET_NAME}"))
+                val imageDir = options.splashImageDir
+                options.splashSpec?.imageNames()?.forEach { name ->
+                    val image = imageDir?.let { File(it, name) }
+                    if (image != null && image.isFile) {
+                        module.add(FileInputSource(image, "assets/${ExportConfig.SPLASH_ASSET_DIR}$name"))
+                    }
+                }
+            }
+
+            // An exported app keeps the project it unpacked in its private
+            // storage and only unpacks `assets/project.zip` again when it knows
+            // the APK changed. A fresh token per export makes that decision
+            // exact: the first start always unpacks the project this build
+            // carries, even if the APK file time happens to look unchanged (an
+            // in-place update, a restore from a backup, a rebuilt APK with the
+            // same timestamp).
+            writeExportToken(module, File(apkPath).parentFile ?: File("."))?.let { temporaryFiles.add(it) }
 
             options.excludedArches.forEach { arch ->
                 val toRemove = module.zipEntryMap.listInputSources().filter { it.name.startsWith("lib/$arch/") }
@@ -579,6 +631,36 @@ object ApkToolboxManager {
         }
     }
 
+    /**
+     * Adds a token that is unique per export. `MainMenuActivity` of the
+     * exported app compares it with the one it unpacked last time, so a fresh
+     * build always starts from the project inside this APK.
+     *
+     * The file must stay on disk: `module.add` only remembers the reference and
+     * reads the bytes later, in `module.writeApk()`. Deleting the file here made
+     * the whole build fail with "Build and optimization error!" (the writer threw
+     * on the missing entry), so the caller closes the archive first and deletes
+     * it afterwards.
+     */
+    fun writeExportToken(module: ApkModule, directory: File): File? {
+        val token = System.currentTimeMillis().toString(16) + "-" + java.util.UUID.randomUUID().toString()
+        return try {
+            // A directory of its own: the caller deletes the token files after the
+            // archive has been written, and nothing else may live in there.
+            val tokenDirectory = File(directory, "export_tokens")
+            tokenDirectory.mkdirs()
+            val tempFile = File(tokenDirectory, "token_${System.currentTimeMillis()}_${token.hashCode()}.txt")
+            tempFile.writeText(token)
+            module.zipEntryMap.remove(EXPORT_TOKEN_ASSET)
+            module.add(FileInputSource(tempFile, EXPORT_TOKEN_ASSET))
+            Log.i(TAG, "Added the export token $token (${tempFile.absolutePath})")
+            tempFile
+        } catch (e: Exception) {
+            Log.e(TAG, "Cannot write the export token", e)
+            null
+        }
+    }
+
     private fun makeClassNamesAbsolute(element: ResXmlElement, oldPkg: String) {
         val tagName = element.name
         val componentTags = listOf("activity", "service", "receiver", "provider", "application")
@@ -722,10 +804,19 @@ object ApkToolboxManager {
         }
     }
 
+    /**
+     * Why the last [modifyApk] returned `false`. The dialog shows it, because
+     * "Build and optimization error!" alone does not say which step broke.
+     */
+    @Volatile
+    var lastModifyError: String? = null
+        private set
+
     private fun modifyApk(apkPath: String, action: (ApkModule) -> Unit): Boolean {
         var module: ApkModule? = null
         val tempFile = File("$apkPath.tmp")
         val originalFile = File(apkPath)
+        lastModifyError = null
 
         return try {
             if (!originalFile.exists()) return false
@@ -756,7 +847,8 @@ object ApkToolboxManager {
             }
             true
         } catch (e: Exception) {
-            e.printStackTrace()
+            lastModifyError = "${e.javaClass.name}: ${e.message ?: "(no message)"}"
+            Log.e(TAG, "modifyApk failed for $apkPath", e)
             try { module?.close() } catch (ignored: Exception) {}
             tempFile.delete()
             false

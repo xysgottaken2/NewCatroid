@@ -287,8 +287,10 @@ class ProjectOptionsFragment : Fragment() {
         etVersionName.setText("1.0.0")
         etVersionCode.setText("1")
 
-        switchPermInternet.isChecked = scanResult.needsInternet
-        switchPermStorage.isChecked = scanResult.needsStorage
+        // A PC launcher always needs both: the game folder/packs live outside the
+        // sandbox and the pack catalogue downloads from GitHub.
+        switchPermInternet.isChecked = scanResult.needsInternet || scanResult.hasPcGames
+        switchPermStorage.isChecked = scanResult.needsStorage || scanResult.hasPcGames
         switchPermCamera.isChecked = scanResult.needsCamera
         switchPermAudio.isChecked = scanResult.needsAudioRecord
         switchPermLocation.isChecked = scanResult.needsLocation
@@ -298,12 +300,17 @@ class ProjectOptionsFragment : Fragment() {
         switchPermOverlay.isChecked = scanResult.needsOverlay
         switchPermBackground.isChecked = scanResult.needsBackground
 
-        switchPython.isChecked = scanResult.hasPython
+        // `libcatroid.so` - the native ML and mesh engine - links against the
+        // Python, MNN and ONNX runtime libraries at once. When the project uses
+        // any feature that needs it (the AI blocks, the NN blocks), all three
+        // groups have to stay or the exported app cannot load the engine.
+        val needsCoreNatives = scanResult.hasMnn || scanResult.hasOnnx
+        switchPython.isChecked = scanResult.hasPython || needsCoreNatives
         switchQemu.isChecked = scanResult.hasQemu
         switchCompiler.isChecked = scanResult.hasCompiler
         switchMkit.isChecked = scanResult.hasMkit
-        switchOnnx.isChecked = scanResult.hasOnnx
-        switchMnn.isChecked = scanResult.hasMnn
+        switchOnnx.isChecked = scanResult.hasOnnx || needsCoreNatives
+        switchMnn.isChecked = scanResult.hasMnn || needsCoreNatives
 
         cgDetectedPermissions.removeAllViews()
         val addFriendlyPermissionChip = { text: String ->
@@ -360,6 +367,39 @@ class ProjectOptionsFragment : Fragment() {
             updateOrientationTogglesVisuals()
         }
 
+        // Loading screen and terms of use of the exported app.
+        splashSpec = org.catrobat.catroid.apkbuild.SplashPersistence.load(project!!.directory) ?: splashSpec
+        val splashEditorName = etAppName.text?.toString()?.ifEmpty { null } ?: project!!.name
+        val splashEditorButton = com.google.android.material.button.MaterialButton(context).apply {
+            text = "Customize loading screen…"
+            isAllCaps = false
+            setOnClickListener {
+                val landscape = toggleGroupOrientation.checkedButtonId == R.id.btnLandscape
+                org.catrobat.catroid.ui.dialog.SplashEditorDialog(
+                    context = context,
+                    imageDir = org.catrobat.catroid.apkbuild.SplashPersistence.imagesDir(project!!.directory),
+                    initialSpec = splashSpec ?: org.catrobat.catroid.apkbuild.SplashSpec.default(splashEditorName),
+                    landscapePreview = landscape,
+                    appName = splashEditorName,
+                    pickImage = { onPicked ->
+                        pendingSplashImageTarget = onPicked
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+                        startActivityForResult(intent, REQUEST_PICK_SPLASH_IMAGE)
+                    },
+                    onSaved = { saved ->
+                        splashSpec = saved
+                        org.catrobat.catroid.apkbuild.SplashPersistence.save(project!!.directory, saved)
+                    }
+                ).show()
+            }
+        }
+        step1Container.addView(splashEditorButton)
+        step1Container.addView(SwitchMaterial(context).apply {
+            text = "Accept the app's terms of use automatically (skip the dialog)"
+            isChecked = splashAutoAcceptTerms
+            setOnCheckedChangeListener { _, checked -> splashAutoAcceptTerms = checked }
+        })
+
         var availableTemplates = listOf<TemplateManager.TemplateRelease>()
         var selectedTemplateIndex = -1
 
@@ -370,7 +410,7 @@ class ProjectOptionsFragment : Fragment() {
                 if (availableTemplates.isEmpty()) {
                     ToastUtil.showError(context, getString(R.string.error_fetch_templates))
                 } else {
-                    val templateNames = availableTemplates.map { "${it.tagName} (${it.fileName})" }
+                    val templateNames = availableTemplates.map { it.label() }
                     val templateAdapter = ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, templateNames)
                     spinnerTemplates.setAdapter(templateAdapter)
 
@@ -417,7 +457,26 @@ class ProjectOptionsFragment : Fragment() {
                         }
                     }
 
-                    val defaultIndex = if (bestMatchIndex != -1) bestMatchIndex else 0
+                    // The template of this repository is rebuilt from the branch
+                    // tip and is always the right default for a project of this
+                    // branch. The version match below only picks between the
+                    // legacy upstream templates, where the closest version wins.
+                    val forkIndex = availableTemplates.indexOfFirst { it.source == "fork" }
+                    var defaultIndex = when {
+                        forkIndex >= 0 -> forkIndex
+                        bestMatchIndex != -1 -> bestMatchIndex
+                        else -> 0
+                    }
+                    // A project that uses the PC game blocks needs a template that has
+                    // them; preselect the first one that advertises the support.
+                    if (scanResult.hasPcGames) {
+                        val pcIndex = availableTemplates.indexOfFirst { it.supportsPc }
+                        if (pcIndex >= 0) {
+                            defaultIndex = pcIndex
+                        } else {
+                            ToastUtil.showError(context, getString(R.string.warn_no_pc_template))
+                        }
+                    }
 
                     if (defaultIndex != -1) {
                         spinnerTemplates.setText(templateNames[defaultIndex], false)
@@ -643,8 +702,10 @@ class ProjectOptionsFragment : Fragment() {
                     excludedArches.add("x86_64")
 
                     val useManual = switchCustomizePermissions.isChecked
-                    val internet = if (useManual) switchPermInternet.isChecked else scanResult.needsInternet
-                    val storage = if (useManual) switchPermStorage.isChecked else scanResult.needsStorage
+                    val internet = if (useManual) switchPermInternet.isChecked
+                        else scanResult.needsInternet || scanResult.hasPcGames
+                    val storage = if (useManual) switchPermStorage.isChecked
+                        else scanResult.needsStorage || scanResult.hasPcGames
                     val camera = if (useManual) switchPermCamera.isChecked else scanResult.needsCamera
                     val audio = if (useManual) switchPermAudio.isChecked else scanResult.needsAudioRecord
                     val location = if (useManual) switchPermLocation.isChecked else scanResult.needsLocation
@@ -696,7 +757,7 @@ class ProjectOptionsFragment : Fragment() {
                         appName, packageName, versionName, versionCode, selectedOrientation,
                         template, excludedLibraries, excludedArches,
                         isCustomKeystore, selectedCustomKeystoreFile, customAlias, customPass,
-                        allowedPermissions
+                        allowedPermissions, splashAutoAcceptTerms, splashSpec
                     )
                 }
             }
@@ -731,6 +792,10 @@ class ProjectOptionsFragment : Fragment() {
 
     private var tvSelectedKeystorePathTag: TextView? = null
     private val REQUEST_CODE_SELECT_KEYSTORE = 1002
+    private val REQUEST_PICK_SPLASH_IMAGE = 1042
+    private var splashSpec: org.catrobat.catroid.apkbuild.SplashSpec? = null
+    private var splashAutoAcceptTerms = true
+    private var pendingSplashImageTarget: ((File) -> Unit)? = null
 
     private fun processProjectIcon(sourceFile: File, destFile: File): Boolean {
         return try {
@@ -778,7 +843,9 @@ class ProjectOptionsFragment : Fragment() {
         keystoreFile: File?,
         keystoreAlias: String?,
         keystorePass: String?,
-        allowedPermissions: List<String>
+        allowedPermissions: List<String>,
+        autoAcceptTerms: Boolean,
+        splashSpec: org.catrobat.catroid.apkbuild.SplashSpec?
     ) {
         val context = requireContext()
         val projectDir = project!!.directory
@@ -787,7 +854,7 @@ class ProjectOptionsFragment : Fragment() {
 
         lifecycleScope.launch(Dispatchers.Main) {
             val downloadedTemplateApk = TemplateManager.downloadTemplate(
-                context, template.downloadUrl, template.fileName
+                context, template
             ) { progress ->
                 updateProgressDialogMessage(getString(R.string.downloading_template_progress, progress))
             }
@@ -795,6 +862,71 @@ class ProjectOptionsFragment : Fragment() {
             if (downloadedTemplateApk == null || !downloadedTemplateApk.exists()) {
                 hideProgressDialog()
                 ToastUtil.showError(context, getString(R.string.error_download_template))
+                return@launch
+            }
+
+            // The template is a finished APK: it can only run the bricks of the
+            // source tree it was built from. A brick or script that is not in the
+            // template's dex files cannot be resolved by XStream while `code.xml`
+            // is loaded, and the exported app then shows its splash screen and
+            // closes - so refuse to build instead of shipping that.
+            updateProgressDialogMessage(getString(R.string.verifying_template))
+            val referencedClasses = withContext(Dispatchers.IO) {
+                ProjectScanner.referencedClasses(projectDir)
+            }
+            // `libcatroid.so` links against the Python, MNN and ONNX runtime
+            // libraries, so stripping any of those groups leaves the AI blocks
+            // of this project calling into an engine that cannot load - the app
+            // would crash in the middle of the game. Refuse that combination.
+            val needsCoreNatives = referencedClasses.any { className ->
+                ProjectScanner.CORE_NATIVE_BRICK.containsMatchIn(className) ||
+                    className.endsWith("LoadNNBrick") || className.endsWith("PredictNNBrick")
+            }
+            val strippedRuntimes = listOf("python", "mnn", "onnx").filter { it in excludedLibraries }
+            if (needsCoreNatives && strippedRuntimes.isNotEmpty()) {
+                hideProgressDialog()
+                Log.e("BUILD", "Export would strip ${strippedRuntimes.joinToString()} but the project needs the native ML engine")
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.error_native_libs_title)
+                    .setMessage(
+                        getString(
+                            R.string.error_native_libs,
+                            strippedRuntimes.joinToString(", "),
+                            strippedRuntimes.joinToString(", ")
+                        )
+                    )
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                return@launch
+            }
+            val missingClasses = withContext(Dispatchers.IO) {
+                TemplateManager.missingClasses(downloadedTemplateApk, referencedClasses)
+            }
+            if (missingClasses.isNotEmpty()) {
+                hideProgressDialog()
+                Log.e(
+                    "BUILD",
+                    "Template ${template.fileName} is missing ${missingClasses.size} of " +
+                        "${referencedClasses.size} project classes: ${missingClasses.joinToString()}"
+                )
+                val needsPcBlocks = missingClasses.any { it.startsWith("Pc") }
+                AlertDialog.Builder(context)
+                    .setTitle(
+                        getString(
+                            if (needsPcBlocks) R.string.error_template_no_pc_title
+                            else R.string.error_template_incomplete_title
+                        )
+                    )
+                    .setMessage(
+                        getString(
+                            if (needsPcBlocks) R.string.error_template_no_pc
+                            else R.string.error_template_incomplete,
+                            template.fileName,
+                            missingClasses.take(8).joinToString(", ")
+                        )
+                    )
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
                 return@launch
             }
 
@@ -839,18 +971,53 @@ class ProjectOptionsFragment : Fragment() {
                 projectZipFile = projectZipFile,
                 excludedArches = excludedArches,
                 excludedLibraries = excludedLibraries,
-                allowedPermissions = allowedPermissions
+                allowedPermissions = allowedPermissions,
+                autoAcceptTerms = autoAcceptTerms,
+                splashSpec = splashSpec,
+                splashImageDir = org.catrobat.catroid.apkbuild.SplashPersistence.imagesDir(project!!.directory)
             )
 
-            val customizationSuccess = withContext(Dispatchers.IO) {
-                ApkToolboxManager.customizeApk(unsignedApkFile.absolutePath, buildOptions)
+            // Files the customization put into the archive (the export token).
+            // APKEditor only stores a reference to them, so they have to stay on
+            // disk until the archive has been written - deleting one inside
+            // `customizeApk` made the build fail with a generic error.
+            val customizationFiles = mutableListOf<File>()
+            val customizationError = withContext(Dispatchers.IO) {
+                runCatching {
+                    ApkToolboxManager.customizeApk(
+                        unsignedApkFile.absolutePath,
+                        buildOptions,
+                        customizationFiles
+                    )
+                }
             }
 
             projectZipFile.delete()
 
+            val cleanupExportTokens = {
+                // The work files live in `cacheDir/export_tokens`; delete that
+                // dir too, but nothing else - deleting an arbitrary parent would
+                // wipe cacheDir itself and take the finished, signed APK with it.
+                customizationFiles.forEach { runCatching { it.delete() } }
+                customizationFiles.mapNotNull { it.parentFile }
+                    .distinct()
+                    .filter { it.name == "export_tokens" }
+                    .forEach { runCatching { it.deleteRecursively() } }
+                customizationFiles.clear()
+            }
+
+            val customizationSuccess = customizationError.getOrNull() == true
             if (!customizationSuccess) {
+                cleanupExportTokens()
                 hideProgressDialog()
-                ToastUtil.showError(context, getString(R.string.error_build_optimization))
+                val reason = customizationError.exceptionOrNull()?.let {
+                    "${it.javaClass.simpleName}: ${it.message ?: ""}"
+                } ?: ApkToolboxManager.lastModifyError ?: "customizeApk returned false without an error"
+                Log.e("BUILD", "Patching the template failed: $reason", customizationError.exceptionOrNull())
+                ToastUtil.showError(
+                    context,
+                    getString(R.string.error_build_optimization_reason, reason.take(200))
+                )
                 unsignedApkFile.delete()
                 return@launch
             }
@@ -877,17 +1044,76 @@ class ProjectOptionsFragment : Fragment() {
                 }
             }
 
+            // The archive is written and signed, the token files are no longer
+            // referenced by anything.
+            cleanupExportTokens()
             unsignedApkFile.delete()
+
+            // Verify the finished file, not the template: the export has to produce
+            // an APK whose dex files contain every class of the project and whose
+            // assets/project.zip is readable. Shipping one that does not is what
+            // made the exported app close right after its splash screen.
+            updateProgressDialogMessage(getString(R.string.verifying_export))
+            val exportProblem = withContext(Dispatchers.IO) {
+                if (!signSuccess || !finalApkFile.exists()) {
+                    return@withContext getString(R.string.error_signing_apk)
+                }
+                verifyExportedApk(finalApkFile, referencedClasses)
+            }
 
             hideProgressDialog()
 
-            if (signSuccess && finalApkFile.exists()) {
-                ToastUtil.showSuccess(context, getString(R.string.success_build))
-                shareApkFile(finalApkFile, appName)
-            } else {
-                ToastUtil.showError(context, getString(R.string.error_signing_apk))
+            if (exportProblem != null) {
+                ToastUtil.showError(context, exportProblem)
                 finalApkFile.delete()
+                return@launch
             }
+
+            ToastUtil.showSuccess(context, getString(R.string.success_build))
+            shareApkFile(finalApkFile, appName)
+        }
+    }
+
+    /**
+     * Checks a finished export before it is handed to the user.
+     *
+     * Returns `null` when the APK is usable, or a message describing what is
+     * wrong. Two things are known to break an export completely:
+     *
+     *  - a dex file without one of the bricks of the project (the project cannot
+     *    be parsed when the APK starts), and
+     *  - an `assets/project.zip` that cannot be opened or has no `code.xml`
+     *    (the APK has nothing to run).
+     */
+    private fun verifyExportedApk(apk: File, referencedClasses: List<String>): String? {
+        val missing = TemplateManager.missingClasses(apk, referencedClasses)
+        if (missing.isNotEmpty()) {
+            Log.e("BUILD", "Exported APK lacks ${missing.joinToString()}")
+            return getString(R.string.error_export_missing_classes, missing.take(8).joinToString(", "))
+        }
+        return try {
+            java.util.zip.ZipFile(apk).use { zip ->
+                val projectEntry = zip.getEntry("assets/project.zip")
+                    ?: return getString(R.string.error_export_no_project)
+                val hasCodeXml = zip.getInputStream(projectEntry).use { stream ->
+                    java.util.zip.ZipInputStream(stream).use { projectZip ->
+                        var entry = projectZip.nextEntry
+                        var found = false
+                        while (entry != null) {
+                            if (entry.name == "code.xml") {
+                                found = true
+                                break
+                            }
+                            entry = projectZip.nextEntry
+                        }
+                        found
+                    }
+                }
+                if (hasCodeXml) null else getString(R.string.error_export_no_project)
+            }
+        } catch (e: Exception) {
+            Log.e("BUILD", "Exported APK cannot be read", e)
+            getString(R.string.error_export_unreadable, e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -2600,6 +2826,24 @@ class ProjectOptionsFragment : Fragment() {
                     showToast("Ошибка при сохранении изображения: ${e.message}")
                 }
             } ?: showToast(getRandomError())
+        }
+        if (requestCode == REQUEST_PICK_SPLASH_IMAGE && resultCode == Activity.RESULT_OK) {
+            val target = pendingSplashImageTarget
+            pendingSplashImageTarget = null
+            val uri = data?.data
+            if (uri != null && target != null) {
+                try {
+                    val dir = org.catrobat.catroid.apkbuild.SplashPersistence.imagesDir(project!!.directory)
+                    dir.mkdirs()
+                    val out = File(dir, "img_${System.currentTimeMillis()}.png")
+                    CatroidApplication.getAppContext().contentResolver.openInputStream(uri)?.use { input ->
+                        out.outputStream().use { input.copyTo(it) }
+                    }
+                    target.invoke(out)
+                } catch (e: Exception) {
+                    showToast("Could not copy image: ${e.message}")
+                }
+            }
         }
         if (requestCode == REQUEST_CODE_SELECT_KEYSTORE && resultCode == Activity.RESULT_OK) {
             data.data?.let { uri ->
